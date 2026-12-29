@@ -1,0 +1,66 @@
+@startuml
+!pragma teoz true
+hide footbox
+title Запрос ставки от DSP - последовательность
+skinparam backgroundColor white
+skinparam sequenceMessageAlign center
+skinparam defaultFontName DejaVu Sans
+skinparam sequence {
+  LifeLineBorderColor #54718C
+  LifeLineBackgroundColor #FFFFFF
+  ParticipantBackgroundColor #DCEAF7
+  ParticipantBorderColor #3975A9
+  ActorBackgroundColor #DCEAF7
+}
+
+actor "DSP-партнёр" as DSP
+participant "API Gateway\nшлюз" as GW
+participant "Адаптер\nOpenRTB" as AD
+participant "Сервис\nставок" as BID
+database "Redis\nкеш кампаний" as CACHE
+participant "Финансовый\nсервис" as FIN
+
+DSP -> GW: Запрос ставки\nOpenRTB / HTTPS
+activate GW
+GW -> GW: Проверка доступа и лимита
+alt Нет доступа или превышен лимит
+  GW --> DSP: Ошибка доступа или ограничения
+else Запрос допущен
+  GW -> AD: Запрос ставки / HTTP
+  activate AD
+  AD -> BID: Запрос ставки / gRPC
+  activate BID
+  BID -> CACHE: Получить данные кампаний
+  CACHE --> BID: Данные кампаний
+  alt Нет подходящих или актуальных данных
+    BID --> AD: Нет ставки
+    AD --> GW: Ответ без ставки
+    GW --> DSP: HTTP 204 без тела *
+  else Данные пригодны
+    BID -> BID: Подбор объявления и расчёт ставки
+    BID -> FIN: Запросить резерв бюджета **
+    activate FIN
+    FIN --> BID: Результат резервирования
+    deactivate FIN
+    alt Бюджет зарезервирован
+      BID --> AD: Предложение ставки
+      AD --> GW: Ответ OpenRTB
+      GW --> DSP: Ответ со ставкой
+    else Резерв не подтверждён
+      BID --> AD: Нет ставки
+      AD --> GW: Ответ без ставки
+      GW --> DSP: HTTP 204 без тела *
+    end
+  end
+  deactivate BID
+  deactivate AD
+end
+deactivate GW
+
+note over DSP,FIN
+  * Ответ HTTP 204 предлагается; формат согласуется с DSP.
+  ** Резерв бюджета - предложение; механизм и задержку нужно проверить.
+  Ответ со ставкой ещё не означает победу, показ или списание.
+end note
+footer Сценарий является проектным предложением. Сбои адаптера - технический ответ по контракту DSP.
+@enduml

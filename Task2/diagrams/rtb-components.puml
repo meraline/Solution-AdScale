@@ -1,0 +1,51 @@
+@startuml
+!include <C4/C4_Container>
+LAYOUT_TOP_DOWN()
+title Взаимодействие компонентов RTB
+skinparam footerFontSize 14
+
+Person_Ext(advertiser, "Рекламодатель", "Управляет кампанией")
+System_Ext(dsp, "DSP-партнёр", "Запрашивает ставку")
+System_Ext(site, "Сайт / приложение", "Передаёт показы и клики")
+
+System_Boundary(adscale, "AdScale - предлагаемая архитектура") {
+  Container(gateway, "API Gateway", "Envoy - кандидат", "Доступ, лимиты, маршрутизация")
+  Container(cabinet, "Рекламный кабинет", "Приложение", "Настройки кампании")
+  Container(adapter, "Адаптер OpenRTB", "HTTP / gRPC", "Преобразует запрос и ответ")
+  Container(bidding, "Сервис ставок", "Bidding Service", "Подбор и расчёт ставки")
+  Container(campaign, "Сервис кампаний", "Campaign Service", "Управление кампаниями")
+  Container(finance, "Финансовый сервис", "Financial Service", "Бюджеты и резервы")
+  Container(delivery, "Сервис выдачи", "Delivery Service", "Принимает показы и клики")
+  Container(stats, "Сервис статистики", "Statistics Service", "Учитывает события")
+  Container(analytics, "Сервис аналитики", "Analytics Service", "Формирует отчёты")
+  ContainerDb(cache, "Redis", "Кеш", "Копия данных кампаний")
+  ContainerQueue(kafka, "Kafka", "Брокер событий", "Изменения кампаний, показы, клики")
+}
+
+Rel(dsp, gateway, "Запрос ставки", "OpenRTB / HTTPS")
+Rel(advertiser, gateway, "Управление кампанией", "HTTPS")
+Rel(site, gateway, "Показы и клики", "HTTPS")
+Rel(gateway, adapter, "Передаёт запрос DSP", "HTTP")
+Rel(gateway, cabinet, "Направляет запросы", "HTTPS")
+Rel(gateway, delivery, "Направляет события", "HTTPS")
+Rel(adapter, bidding, "Передаёт запрос", "gRPC")
+Rel(cabinet, campaign, "Изменяет кампанию", "Внутренний API")
+Rel(bidding, cache, "Читает и обновляет", "Redis")
+Rel(bidding, finance, "Запрашивает резерв бюджета", "Внутренний API")
+Rel(bidding, campaign, "Загружает данные для кеша", "gRPC")
+Rel(campaign, kafka, "Публикует изменения")
+Rel(kafka, bidding, "Изменения кампаний")
+Rel(delivery, kafka, "Публикует показы и клики")
+Rel(kafka, stats, "Показы и клики")
+Rel(kafka, analytics, "Показы и клики")
+
+footer
+|= Обозначения |= Значение |
+| <#1168BD>　 | Сервис или приложение AdScale |
+| <#999999>　 | Внешняя система или участник |
+| <#438DD5>　 | Redis или Kafka - инфраструктура |
+| → | Запрос к сервису или направление событий |
+|  | Стрелки от Kafka показывают поток данных; сервисы читают по подписке. |
+|  | Ответы на синхронные запросы отдельно не показаны. |
+endfooter
+@enduml

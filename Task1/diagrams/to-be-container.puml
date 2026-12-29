@@ -1,0 +1,90 @@
+@startuml
+!include <C4/C4_Container>
+LAYOUT_TOP_DOWN()
+skinparam footerFontSize 15
+skinparam footerFontColor #222222
+
+title AdScale — целевая архитектура через год (TO-BE)
+
+System_Boundary(external, "Внешние участники и системы") {
+  System_Ext(dsp, "DSP-площадки", "Запрашивают ставки по OpenRTB")
+  Person(user, "Пользователь", "Читает сайт или пользуется приложением")
+  System_Ext(publisher, "Сайт / приложение", "Показывает контент и рекламное место")
+  Person(advertiser, "Рекламодатель", "Управляет кампаниями и бюджетами")
+  System_Ext(payment, "Платёжный шлюз", "Обрабатывает пополнение бюджета")
+}
+
+System_Boundary(adscale, "AdScale — целевая система") {
+  Container(gateway, "API Gateway", "HTTPS", "Внешний вход: маршрутизация, доступ и лимиты")
+  Container(dashboard, "Рекламный кабинет", "Web UI", "Управление кампаниями и просмотр отчётов")
+  Container(bidding, "Сервис ставок", "Bidding Service", "Подбор и расчёт ставки, определение победителя")
+  Container(campaign, "Сервис кампаний", "Campaign Service", "Кампании, таргетинг и правила")
+  Container(delivery, "Сервис выдачи", "Delivery Service", "Рекламная разметка, приём показов и кликов")
+  Container(statistics, "Сервис статистики", "Statistics Service", "Учёт событий показов и кликов")
+  Container(analytics, "Сервис аналитики", "Analytics Service", "Агрегация и отчёты")
+  Container(finance, "Финансовый сервис", "Financial Service", "Балансы, расчёты и счета")
+  ContainerQueue(kafka, "Брокер событий", "Kafka", "Передаёт изменения кампаний, показы и клики")
+  ContainerDb(cache, "Кеш ставок", "Redis", "Копия данных кампаний для быстрого чтения")
+  ContainerDb(bidDB, "БД ставок", "Хранилище сервиса ставок", "Настройки и данные ставок")
+  ContainerDb(campaignDB, "БД кампаний", "Хранилище сервиса кампаний", "Кампании и правила")
+  ContainerDb(statsDB, "БД статистики", "Хранилище статистики", "Зарегистрированные события")
+  ContainerDb(analyticsDB, "БД аналитики", "Хранилище аналитики", "Агрегаты и отчёты")
+  ContainerDb(financeDB, "БД финансов", "Транзакционное хранилище", "Балансы и финансовые операции")
+}
+
+Rel_D(dsp, gateway, "Запрос ставки / ответ", "HTTPS, OpenRTB")
+Rel_D(gateway, bidding, "Передаёт запрос ставки", "gRPC")
+Rel(user, publisher, "Открывает страницу; видит рекламу")
+Rel_D(publisher, gateway, "Запрос рекламы; показ / клик", "HTTPS")
+Rel_D(gateway, delivery, "Направляет запросы выдачи", "HTTPS")
+Rel_D(delivery, bidding, "Запрашивает результат аукциона", "gRPC")
+Rel_D(advertiser, gateway, "Открывает кабинет и управляет кампаниями", "HTTPS")
+Rel_D(gateway, dashboard, "Направляет запросы кабинета", "HTTPS")
+Rel(dashboard, campaign, "Изменяет кампании", "HTTPS / REST")
+Rel(dashboard, finance, "Управляет бюджетом", "HTTPS / REST")
+Rel(dashboard, analytics, "Запрашивает отчёты", "HTTPS / REST")
+Rel(finance, payment, "Пополнение бюджета", "HTTPS / API")
+
+Rel(campaign, campaignDB, "Читает и сохраняет кампании")
+Rel(campaign, kafka, "Публикует изменения кампаний", "события")
+Rel(kafka, bidding, "Передаёт изменения кампаний", "события")
+Rel(bidding, cache, "Читает и обновляет данные кампаний")
+Rel(bidding, finance, "Запрашивает резерв бюджета", "Внутренний API")
+Rel(bidding, bidDB, "Читает и сохраняет настройки ставок")
+Rel(delivery, kafka, "Публикует показы и клики", "события")
+Rel(kafka, statistics, "Передаёт показы и клики", "события")
+Rel(statistics, statsDB, "Сохраняет события")
+Rel(kafka, analytics, "Передаёт события", "события")
+Rel(analytics, analyticsDB, "Сохраняет агрегаты и отчёты")
+Rel(kafka, finance, "Передаёт события для расчётов", "события")
+Rel(finance, financeDB, "Сохраняет балансы и операции")
+
+Lay_R(dsp, user)
+Lay_R(user, publisher)
+Lay_R(publisher, advertiser)
+Lay_R(advertiser, payment)
+Lay_D(dsp, gateway)
+Lay_D(publisher, gateway)
+Lay_D(advertiser, gateway)
+Lay_D(gateway, dashboard)
+Lay_D(gateway, delivery)
+Lay_D(payment, finance)
+Lay_D(gateway, bidding)
+Lay_D(dashboard, campaign)
+Lay_D(delivery, kafka)
+Lay_D(bidding, cache)
+Lay_D(campaign, campaignDB)
+Lay_D(statistics, statsDB)
+Lay_D(analytics, analyticsDB)
+Lay_D(finance, financeDB)
+
+footer
+|= **Обозначения** |= **Термины и допущения** |
+|<#438DD5><color:white> **Сервис / приложение** </color> | C4 Container — приложения, хранилища и их связи. |
+|<#08427B><color:white> **Пользователь** </color> | API — интерфейс взаимодействия программ. |
+|<#999999><color:white> **Внешняя система** </color> | DSP — платформа закупки рекламы; OpenRTB — стандарт торгов. |
+|Цилиндр / очередь — данные | Kafka — брокер событий; Redis — кеш; БД — база данных. |
+| **Направление стрелок** | Запросы — от инициатора; события — от источника к получателю. |
+| Ответы отдельно не показаны | Подписчики получают события из Kafka по подписке. |
+endfooter
+@enduml
