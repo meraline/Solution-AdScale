@@ -1,0 +1,40 @@
+@startuml
+title AdScale - движение событий
+skinparam backgroundColor white
+skinparam defaultFontName DejaVu Sans
+skinparam defaultFontSize 15
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+skinparam sequence {
+  ParticipantBackgroundColor #DAECFA
+  ParticipantBorderColor #3975A9
+  LifeLineBorderColor #8192A2
+}
+hide footbox
+
+participant "Сервис\nкампаний" as CAM
+participant "Сервис\nвыдачи" as DEL
+queue "Kafka" as KAFKA
+participant "Сервис\nставок" as BID
+database "Redis" as REDIS
+participant "Сервис\nстатистики" as STA
+participant "Сервис\nаналитики" as ANA
+
+group Обновление кампании
+  CAM -> KAFKA: Изменение кампании\nтопик campaigns
+  KAFKA -> BID: Изменение по подписке
+  BID -> REDIS: Обновить копию кампании
+end
+
+group Показ или клик
+  DEL -> KAFKA: Показ или клик\nтопики impressions / clicks
+  KAFKA -> STA: Событие по подписке
+  KAFKA -> ANA: Событие по подписке
+end
+
+note over KAFKA,ANA
+  Статистика и аналитика читают события независимо.
+  Финансовый сервис подключается после определения правил списания.
+end note
+footer Схема показывает направление данных. Kafka хранит события временно; повторная обработка описана в event-streaming.md.
+@enduml

@@ -1,0 +1,51 @@
+@startuml
+title AdScale - сервисы и хранилища
+skinparam backgroundColor white
+skinparam defaultFontName DejaVu Sans
+skinparam defaultFontSize 15
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam component {
+  BackgroundColor #DAECFA
+  BorderColor #3975A9
+}
+skinparam database {
+  BackgroundColor #FFF3D6
+  BorderColor #C28D37
+}
+skinparam ArrowColor #586D80
+skinparam footerFontSize 13
+left to right direction
+
+component "Сервис\nставок" as BID
+component "Сервис\nкампаний" as CAM
+component "Финансовый\nсервис" as FIN
+component "Сервис\nстатистики" as STA
+component "Сервис\nаналитики" as ANA
+
+rectangle "PostgreSQL - первый этап" as PG {
+  database "Основной сервер\nБазы ставок, кампаний\nи финансов" as PRIMARY
+  database "Реплика\nКопии трёх баз" as REPLICA
+  PRIMARY -right-> REPLICA : Копирование
+}
+
+database "Redis\nКеш кампаний\nи настроек ставок" as REDIS
+database "ClickHouse\nБаза статистики" as STADB
+database "ClickHouse\nБаза аналитики" as ANADB
+
+BID --> PRIMARY : Правила ставок
+CAM --> PRIMARY : Настройки кампаний
+FIN --> PRIMARY : Бюджеты и операции
+BID --> REDIS : Чтение и обновление
+STA --> STADB : Запись и чтение
+ANA --> ANADB : Запись и отчёты
+
+footer
+|= Обозначения |= Значение |
+| <#DAECFA>　 | Сервис AdScale |
+| <#FFF3D6>　 | База данных или кеш |
+| → | Работа с данными или копирование |
+|  | Одна реплика PostgreSQL хранит копии трёх баз. |
+|  | Проверка бюджета и резервирование - на основном сервере. |
+endfooter
+@enduml

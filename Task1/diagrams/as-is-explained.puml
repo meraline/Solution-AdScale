@@ -1,0 +1,128 @@
+@startuml
+skinparam maxMessageSize 600
+skinparam footerFontSize 16
+skinparam footerFontColor #222222
+!include <C4/C4_Container>
+
+LAYOUT_TOP_DOWN()
+
+title AdScale: текущая архитектура (AS-IS)
+
+' ====================== Акторы ======================
+System_Boundary(external, "Внешние участники и системы") {
+Person(advertiser, "Рекламодатель", "Управляет кампаниями, бюджетами и ставками через личный кабинет")
+Person(endUser, "Пользователь сайта/приложения", "Просматривает рекламу, кликает по баннерам")
+
+System_Ext(dspPartner, "DSP-партнёр", "Отправляет запросы ставок и получает ответы по OpenRTB")
+System_Ext(paymentGateway, "Платёжный шлюз", "Обработка пополнения рекламных бюджетов")
+
+}
+
+' ====================== Монолит ======================
+System_Boundary(monolith, "AdScale Monolith (C++ / Go / Python / Node.js)") {
+
+    Container(adServer, "Ad Server", "C++, Go", "Принимает HTTP-запросы, определяет пользователя, подбирает кандидатов в рекламу")
+
+    Container(auctionEngine, "Auction Engine", "C++", "Взвешивание ставок, бизнес-правила, расчёт победителя аукциона")
+
+    Container(deliveryService, "Delivery Service", "Node.js", "Формирует HTML/JS-разметку баннера и HTTP-ответ")
+
+    Container(statsService, "Statistics Service", "Python", "Запись кликов и показов")
+
+    Container(financialService, "Financial Service", "Go", "Списание средств, выставление счетов, управление балансами")
+
+    Container(analyticsService, "Analytics Service", "Python", "Аналитические SQL-запросы к рабочей БД")
+
+    Container(adCabinet, "Advertiser Dashboard", "Node.js + JavaScript", "Веб-интерфейс: управление кампаниями и отчётность")
+}
+
+' ====================== База данных ======================
+ContainerDb(postgres, "PostgreSQL", "PostgreSQL (один экземпляр)", "Единая БД: кампании, ставки, события, финансы, аналитика")
+
+' ====================== Связи ======================
+
+' Внешние связи
+Rel_D(dspPartner, adServer, "Запрос ставки и ответ", "HTTPS / OpenRTB")
+Rel_D(endUser, deliveryService, "Просмотр рекламы и клики", "HTTPS")
+Rel_D(advertiser, adCabinet, "Управляет кампаниями и бюджетами", "HTTPS")
+Rel(adCabinet, paymentGateway, "Пополнение бюджета", "HTTPS / REST")
+
+' Внутренние связи внутри монолита
+Rel(adServer, auctionEngine, "Передаёт кандидатов", "Внутренний вызов")
+Rel(auctionEngine, deliveryService, "Передаёт победителя аукциона", "Внутренний вызов")
+Rel(deliveryService, statsService, "Регистрирует показы/клики", "Внутренний вызов")
+Rel(adCabinet, financialService, "Управление финансами", "Внутренний вызов")
+Rel(adCabinet, analyticsService, "Запросы аналитики", "Внутренний вызов")
+
+' Связи с БД
+Rel(auctionEngine, postgres, "Читает ставки и кампании", "Синхронное чтение")
+Rel(statsService, postgres, "Прямая запись событий", "Прямая запись")
+Rel(financialService, postgres, "Транзакции и балансы", "Доступ к БД")
+Rel(analyticsService, postgres, "Тяжёлые аналитические запросы", "Доступ к БД")
+Rel(adCabinet, postgres, "Создание, чтение, изменение и удаление данных", "Доступ к БД")
+Rel(adServer, postgres, "Чтение данных для таргетинга", "Доступ к БД")
+
+
+' Слои расположения: внешние участники → монолит → база данных.
+Lay_R(dspPartner, endUser)
+Lay_R(endUser, advertiser)
+Lay_R(advertiser, paymentGateway)
+Lay_D(dspPartner, adServer)
+Lay_D(endUser, deliveryService)
+Lay_D(advertiser, adCabinet)
+Lay_D(paymentGateway, adCabinet)
+Lay_R(adServer, auctionEngine)
+Lay_R(auctionEngine, deliveryService)
+Lay_R(deliveryService, adCabinet)
+Lay_D(adServer, statsService)
+Lay_D(auctionEngine, analyticsService)
+Lay_D(deliveryService, financialService)
+Lay_D(statsService, postgres)
+Lay_D(analyticsService, postgres)
+Lay_D(financialService, postgres)
+
+
+' Выноски показывают риски текущего состояния, а не целевые решения.
+note left of auctionEngine
+  **1. Задержка аукциона**
+  Синхронное обращение к БД находится
+  на критическом пути аукциона: он ждёт
+  ответа БД, и её задержка увеличивает
+  время обработки запроса.
+end note
+
+note left of statsService
+  **2. Нагрузка на запись**
+  Показы и клики записываются в общую
+  БД напрямую, без буферизации и очередей.
+  Запись конкурирует за ресурсы БД
+  с другими операциями.
+end note
+
+note right of analyticsService
+  **3. Нагрузка от аналитики**
+  Тяжёлые аналитические запросы идут
+  в рабочую БД, общую с аукционом.
+  Они конкурируют за ресурсы и могут
+  увеличивать задержки и блокировки.
+end note
+
+note right of postgres
+  **4. Единая точка отказа**
+  Один экземпляр PostgreSQL, реплик
+  для чтения нет; резервирование и HA
+  в условии не описаны. При отказе БД
+  зависимые функции могут остановиться.
+  Транзакции и аналитика делят ресурсы.
+end note
+
+' Пояснения помещены в нижний колонтитул, а не в граф:
+' поэтому они не меняют положение и масштаб элементов схемы.
+footer
+|= **Обозначения** |= **Термины и сокращения** |
+|<#438DD5><color:white> **Часть монолита** </color> | AS-IS — текущее состояние системы.\nБД — база данных; экземпляр — работающий сервер БД.\nРеплика — другой экземпляр с копией данных.\nHA (High Availability) — высокая доступность. |
+|<#08427B><color:white> **Пользователь** </color> | DSP — платформа закупки рекламы.\nOpenRTB — стандарт обмена запросами и ответами торгов. |
+|<#999999><color:white> **Внешняя система** </color> | HTTP / HTTPS — протокол запросов и его защищённая версия.\nAPI — интерфейс программ; REST — способ организации API. |
+|<#FFFEDB> **Примечание о риске** | SQL — язык запросов к БД; таргетинг — подбор рекламы.\nHTML — разметка страницы; JS — язык сценариев JavaScript. |
+endfooter
+@enduml
